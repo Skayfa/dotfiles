@@ -37,6 +37,7 @@ export function parse(text: string): { data: Pilotage | null; errors: string[] }
       ...(typeof p.wip_max === 'number' ? { wip_max: p.wip_max } : {}),
       ...(Array.isArray(p.zones_liees) ? { zones_liees: arr(p.zones_liees).map(strs) } : {}),
       ...(typeof p.verification === 'string' && p.verification.trim() ? { verification: p.verification } : {}),
+      ...(typeof p.attestation === 'string' && p.attestation.trim() ? { attestation: p.attestation } : {}),
       ...(typeof p.relecteur === 'string' && p.relecteur.trim() ? { relecteur: p.relecteur } : {}),
     },
     jalons: arr(r.jalons) as Jalon[],
@@ -122,6 +123,9 @@ export function frozenEdits(before: Pilotage, after: Pilotage): string[] {
   }
   for (const k of ['verification', 'relecteur'] as const)
     if (before.projet[k] && after.projet[k] !== before.projet[k]) out.push(`projet.${k}`)
+  // The attestation command can skip the gate: once a gate is set it is frozen even while unset, or one
+  // edit ("attestation": "true") would skip every gate. The owner sets it by hand.
+  if ((before.projet.verification || before.projet.attestation) && after.projet.attestation !== before.projet.attestation) out.push('projet.attestation')
   if (JSON.stringify(journalMoves(before)) !== JSON.stringify(journalMoves(after))) out.push('the status moves of journal')
   return out
 }
@@ -515,6 +519,8 @@ export function summary(p: Pilotage, now: number): string {
 
 export const GATE_TIMEOUT_MS = 600_000
 export const REVIEW_TIMEOUT_MS = 20 * 60_000
+// The attestation command only reads: it answers in seconds or the gate runs.
+export const ATTESTATION_TIMEOUT_MS = 60_000
 
 // The gate command as an argument vector: its words, no shell.
 export const gateArgv = (cmd: string): string[] => cmd.trim().split(/\s+/).filter(Boolean)
@@ -535,15 +541,21 @@ export const tail = (text: string, lines = 20, chars = 2000): string => text.tri
 
 export type GateRun = { argv: string[]; exitCode: number; ms: number; stdout: string; stderr: string; at: number }
 
-export function gateLine(r: GateRun): string {
+// How the gate's verdict was obtained: the mod ran it, or the project's attestation command said a run
+// already green covers these paths.
+export type GateHow = 'run' | 'attestation'
+const HOW: Record<GateHow, string> = { run: 'gate (run by the mod)', attestation: 'gate attestation (accepted by the mod, gate not rerun)' }
+
+export function gateLine(r: GateRun, how: GateHow = 'run'): string {
   const at = new Date(r.at).toISOString().slice(0, 16)
-  return `gate (run by the mod): ${r.argv.join(' ')} · exit ${r.exitCode} · ${Math.round(r.ms / 1000)} s · ${at}Z`
+  return `${HOW[how]}: ${r.argv.join(' ')} · exit ${r.exitCode} · ${Math.round(r.ms / 1000)} s · ${at}Z`
 }
 
-// The gate's own record, appended to the model's proof: the command, its result, its duration, its tail.
-export function gateProof(preuve: string, r: GateRun): string {
+// The gate's own record, appended to the model's proof: how it was obtained, the command, its result, its
+// duration, its tail.
+export function gateProof(preuve: string, r: GateRun, how: GateHow = 'run'): string {
   const out = [tail(r.stdout), tail(r.stderr, 10, 1000)].filter(Boolean).join('\n')
-  return `${preuve.trim()}\n\n${gateLine(r)}${out ? `\n${out}` : ''}`
+  return `${preuve.trim()}\n\n${gateLine(r, how)}${out ? `\n${out}` : ''}`
 }
 
 export type Verdict = 'OK' | 'A_CORRIGER' | 'BLOQUANT'

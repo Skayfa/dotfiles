@@ -5,9 +5,9 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Armed, Pilotage, Snapshot, Tache } from '../types'
 import {
-  FILE, GATE_TIMEOUT_MS, REVIEW_TIMEOUT_MS, ask, coursRows, drop, currentJalon, decide, endingsOf, finishAll, finishable, frozenEdits, gateArgv,
+  ATTESTATION_TIMEOUT_MS, FILE, GATE_TIMEOUT_MS, REVIEW_TIMEOUT_MS, ask, coursRows, drop, currentJalon, decide, endingsOf, finishAll, finishable, frozenEdits, gateArgv,
   gateLine, gateProof, go, jalonCounts, named, nextRows, noneFinished, note, parse, parseVerdict, reviewPrompt, scopeCounts, serialize, splitPaths, start,
-  statusMoves, stalled, str, summary, suspend, tail, toiRows, wakeText, type GateRun, type Move, type Review, type Row,
+  statusMoves, stalled, str, summary, suspend, tail, toiRows, wakeText, type GateHow, type GateRun, type Move, type Review, type Row,
 } from './rules.ts'
 
 const PANE = 'pilote'
@@ -25,7 +25,7 @@ const METHOD = [
   `Ce projet est suivi dans \`${FILE}\`, pas dans GitHub. Le code garde les portes, toi tu décides, le propriétaire donne les go.`,
   '- Avant de coder une tâche : `mcp__pilote__tache_demarrer`. Il refuse une tâche qui n’est pas prête (dépendance, question ouverte, jalon sans go, trop de tâches en cours).',
   '- Après chaque étape : `tache_note` (fait / reste / suivant), pour qu’une autre session reprenne sans toi.',
-  '- Pas de CI : la preuve se fait en local (commandes du projet). Pour finir : `tache_terminer` avec la preuve et le numéro de chaque critère couvert ; plusieurs tâches finies ensemble passent dans un seul appel (`taches`), pour une seule gate. Le mod lance lui-même la gate du projet sur les chemins des tâches et refuse si elle échoue ; pour une tâche qui touche aux données, il lance lui-même le sous-agent de relecture et refuse sans verdict OK. Pas de preuve, pas de fin.',
+  '- Pas de CI : la preuve se fait en local (commandes du projet). Pour finir : `tache_terminer` avec la preuve et le numéro de chaque critère couvert ; plusieurs tâches finies ensemble passent dans un seul appel (`taches`), pour une seule gate. Le mod lance lui-même la gate du projet sur les chemins des tâches et refuse si elle échoue ; si le projet a une commande d’attestation (`projet.attestation`) et qu’elle dit qu’une gate déjà verte couvre ces chemins, il l’accepte au lieu de relancer ; pour une tâche qui touche aux données, il lance lui-même le sous-agent de relecture et refuse sans verdict OK. Pas de preuve, pas de fin.',
   '- Une décision qui revient au propriétaire : `question_poser`. Sa réponse : `question_trancher`, avec ses mots. Ne tranche jamais à sa place.',
   '- Le go d’un jalon appartient au propriétaire (`/go <jalon>` ou le bouton du panneau).',
   '- Plusieurs sessions peuvent travailler en parallèle : chaque tâche déclare ses `chemins`, une tâche tenue par une autre session ne se touche pas, et tu n’écris que dans les chemins de ta tâche. Un chemin de plus : `question_poser` ou édite ses `chemins` avant d’y écrire.',
@@ -122,13 +122,32 @@ function answerOf($: EngineInterface, agentId: string, signal: AbortSignal): Pro
   })
 }
 
-// Runs projet.verification once in the main checkout, for one task or a batch: the union of their paths
-// in PILOTE_CHEMINS (one per line), their ids in PILOTE_TACHE (separated by spaces).
+// What the project's commands are told, for one task or a batch: the union of their paths in PILOTE_CHEMINS
+// (one per line), their ids in PILOTE_TACHE (separated by spaces).
+const gateEnv = (ts: Tache[]) => ({ PILOTE_CHEMINS: [...new Set(ts.flatMap(t => t.chemins ?? []))].join('\n'), PILOTE_TACHE: ts.map(t => t.id).join(' ') })
+
+// Asks projet.attestation, in the main checkout and with the gate's own environment, whether a gate already
+// green covers these tasks. Exit 0 is the only yes; any other exit, a timeout or a command that cannot
+// start is a no, with its reason: the gate then runs. It can skip the gate, never refuse and never pass.
+async function runAttestation($: EngineInterface, cmd: string, ts: Tache[]): Promise<{ run: GateRun } | { miss: string }> {
+  const argv = gateArgv(cmd)
+  const at = await $.clock.now()
+  try {
+    const res = await $.process.run(argv, { cwd: root || cwd, env: gateEnv(ts), timeoutMs: ATTESTATION_TIMEOUT_MS })
+    const run: GateRun = { argv, exitCode: res.exitCode, ms: (await $.clock.now()) - at, stdout: res.stdout, stderr: res.stderr, at }
+    if (run.exitCode === 0) return { run }
+    return { miss: [`${cmd} · exit ${run.exitCode}`, tail(res.stdout, 3, 600), tail(res.stderr, 2, 300)].filter(Boolean).join('\n') }
+  } catch (err) {
+    return { miss: `${cmd} could not answer: ${String(err).slice(0, 300)}` }
+  }
+}
+
+// Runs projet.verification once in the main checkout, for one task or a batch (gateEnv).
 async function runGate($: EngineInterface, cmd: string, ts: Tache[]): Promise<{ run: GateRun } | { deny: string }> {
   const argv = gateArgv(cmd)
   const at = await $.clock.now()
   const ids = ts.map(t => t.id)
-  const env = { PILOTE_CHEMINS: [...new Set(ts.flatMap(t => t.chemins ?? []))].join('\n'), PILOTE_TACHE: ids.join(' ') }
+  const env = gateEnv(ts)
   let res: Awaited<ReturnType<EngineInterface['process']['run']>>
   try {
     res = await $.process.run(argv, { cwd: root || cwd, env, timeoutMs: GATE_TIMEOUT_MS })
@@ -183,7 +202,8 @@ async function runReview($: EngineInterface, agent: string, t: Tache, signal: Ab
   }
 }
 
-// The cheap refusals first, for every task, then one gate over all of them, then each task's reviewer,
+// The cheap refusals first, for every task, then one gate over all of them (or the attestation that it
+// already ran green), then each task's reviewer,
 // then one move on a fresh read. Any refusal finishes none of them.
 async function terminer($: EngineInterface, e: Record<string, unknown>, signal: AbortSignal): Promise<{ result: string } | { deny: string }> {
   const input = endingsOf(e)
@@ -209,10 +229,21 @@ async function terminer($: EngineInterface, e: Record<string, unknown>, signal: 
   const said: string[] = []
 
   if (data.projet.verification) {
-    const g = await runGate($, data.projet.verification, tasks)
-    if ('deny' in g) return batch ? none([g.deny]) : g
-    ends = ends.map(x => ({ ...x, preuve: gateProof(x.preuve, g.run) }))
-    said.push(gateLine(g.run))
+    let run: GateRun | undefined
+    let how: GateHow = 'run'
+    if (data.projet.attestation) {
+      const a = await runAttestation($, data.projet.attestation, tasks)
+      if ('run' in a) [run, how] = [a.run, 'attestation']
+      else said.push(`no gate attestation (${a.miss}): the gate was run.`)
+    }
+    if (!run) {
+      const g = await runGate($, data.projet.verification, tasks)
+      if ('deny' in g) return batch ? none([g.deny]) : g
+      run = g.run
+    }
+    const [proved, obtained] = [run, how]
+    ends = ends.map(x => ({ ...x, preuve: gateProof(x.preuve, proved, obtained) }))
+    said.push(gateLine(proved, obtained))
   } else said.push('No projet.verification in the file: the proof is declared, no gate checked it.')
 
   const reviews = new Map<string, Review>()
@@ -482,7 +513,7 @@ async function registerTools($: EngineInterface): Promise<void> {
     },
     {
       name: 'tache_terminer',
-      description: 'Termine une tâche en cours, ou plusieurs d’un coup (taches) : une seule gate pour toutes. Exige pour chacune la preuve (commandes lancées en local et leur résultat : il n’y a pas de CI) et le numéro (à partir de 1) de chaque critère d’acceptation couvert : refuse s’il en manque un. Lance ensuite lui-même la gate du projet (projet.verification), une fois, sur les chemins de toutes les tâches, et refuse si elle échoue ; sa sortie s’ajoute à la preuve de chacune. Pour une tâche qui touche aux données, lance lui-même le sous-agent de relecture (projet.relecteur) sur son diff et refuse sans verdict OK. Un refus, quel qu’il soit, n’en termine aucune. Peut prendre plusieurs minutes. Dit quelles tâches deviennent prêtes.',
+      description: 'Termine une tâche en cours, ou plusieurs d’un coup (taches) : une seule gate pour toutes. Exige pour chacune la preuve (commandes lancées en local et leur résultat : il n’y a pas de CI) et le numéro (à partir de 1) de chaque critère d’acceptation couvert : refuse s’il en manque un. Lance ensuite lui-même la gate du projet (projet.verification), une fois, sur les chemins de toutes les tâches, et refuse si elle échoue ; sa sortie s’ajoute à la preuve de chacune. Si le projet a une commande d’attestation (projet.attestation) et qu’elle répond qu’une gate déjà verte couvre ces chemins, la gate n’est pas relancée et la preuve le dit. Pour une tâche qui touche aux données, lance lui-même le sous-agent de relecture (projet.relecteur) sur son diff et refuse sans verdict OK. Un refus, quel qu’il soit, n’en termine aucune. Peut prendre plusieurs minutes quand la gate tourne. Dit quelles tâches deviennent prêtes.',
       inputSchema: {
         type: 'object',
         properties: { ...ending,

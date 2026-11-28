@@ -8,8 +8,9 @@ Il ne s'active que dans un dossier qui contient `pilotage/pilotage.json`. Ailleu
 
 `pilotage/pilotage.json`, versionné avec le code : `projet`, `jalons`, `scopes` (verdict, garder / couper / repousser), `taches` (résultat, critères, priorité, taille, risque données, dépendances, questions bloquantes, statut, notes de suivi, preuve), `questions` (options, enjeu, ce qu'elles bloquent, décision et mots du propriétaire), `journal`.
 
-Dans `projet`, deux clés facultatives, propres au projet :
+Dans `projet`, trois clés facultatives, propres au projet :
 - `verification` : la gate locale, par exemple `"make check"` (des mots séparés par des espaces, sans shell) ;
+- `attestation` : une commande (mêmes mots sans shell) qui dit si une gate déjà verte couvre les mêmes chemins. `tache_terminer` la lance avant la gate, dans le checkout principal, avec les mêmes `PILOTE_CHEMINS` et `PILOTE_TACHE`, bornée à 1 min. Code 0 : la gate n'est pas relancée, et la preuve porte la sortie de la commande sous la ligne « gate attestation (accepted by the mod, gate not rerun) ». Tout autre code, un dépassement ou une commande qui ne se lance pas : la gate tourne comme sans cette clé, et le résultat dit pourquoi. Elle ne peut qu'éviter la gate, jamais refuser ni faire passer. Lue seulement si `verification` est posée. **Tu la poses à la main** : dès qu'une gate est posée, une édition par le modèle qui ajoute, change ou retire `attestation` est refusée (une commande qui répond toujours oui sauterait toutes les gates) ;
 - `relecteur` : le type de sous-agent qui relit une tâche qui touche aux données, par exemple celui que le projet déclare dans `.claude/agents/`.
 
 Le backlog s'édite librement. **Les statuts, les décisions et les go ne s'éditent pas à la main** : une modification qui en change un est refusée, comme celle qui laisserait le JSON illisible. Sont refusés aussi :
@@ -25,7 +26,7 @@ Une tâche est **prête** quand son jalon a son go, que ses dépendances sont fa
 |---|---|---|
 | `tache_demarrer` | passe en cours, rend la fiche ; rappelle plan + invariant si la tâche touche aux données | une tâche pas prête ; plus de `wip_max` tâches en cours (2 par défaut) |
 | `tache_note` | fait / reste / suivant, pour la reprise | une note incomplète |
-| `tache_terminer` | une tâche (`id`, `preuve`, `criteres_couverts`…) ou plusieurs (`taches`, une liste de ces mêmes champs). Lance **lui-même** la gate (`projet.verification`), une seule fois, dans le checkout principal : l'union des `chemins` des tâches dans `PILOTE_CHEMINS` (un par ligne), leurs ids dans `PILOTE_TACHE` (séparés par des espaces) ; sa sortie (commande, code, durée, fin) s'ajoute à la preuve de chaque tâche. Pour une tâche qui touche aux données, lance **lui-même** le relecteur (`projet.relecteur`) sur le diff de la tâche et lit son verdict. Puis fait, toutes ensemble ; dit ce qui devient prêt | sans preuve ; un critère non couvert ; dans un lot, une tâche donnée deux fois, ou sans `chemins` quand une gate est posée ; la gate qui échoue, dépasse 10 min ou ne se lance pas (`make` absent) ; un relecteur qui ne démarre pas, ne répond pas en 20 min, ou dont la dernière ligne n'est pas `verdict: OK` (ou qui marque un point `A_CORRIGER` / `BLOQUANT`) |
+| `tache_terminer` | une tâche (`id`, `preuve`, `criteres_couverts`…) ou plusieurs (`taches`, une liste de ces mêmes champs). Lance **lui-même** la gate (`projet.verification`), une seule fois, dans le checkout principal, sauf si `projet.attestation` répond qu'une gate déjà verte couvre ces chemins : l'union des `chemins` des tâches dans `PILOTE_CHEMINS` (un par ligne), leurs ids dans `PILOTE_TACHE` (séparés par des espaces) ; sa sortie (commande, code, durée, fin) s'ajoute à la preuve de chaque tâche. Pour une tâche qui touche aux données, lance **lui-même** le relecteur (`projet.relecteur`) sur le diff de la tâche et lit son verdict. Puis fait, toutes ensemble ; dit ce qui devient prêt | sans preuve ; un critère non couvert ; dans un lot, une tâche donnée deux fois, ou sans `chemins` quand une gate est posée ; la gate qui échoue, dépasse 10 min ou ne se lance pas (`make` absent) ; un relecteur qui ne démarre pas, ne répond pas en 20 min, ou dont la dernière ligne n'est pas `verdict: OK` (ou qui marque un point `A_CORRIGER` / `BLOQUANT`) |
 | `tache_suspendre` | remet au backlog avec la raison | |
 | `tache_abandonner` | abandonne une tâche qu’une décision rend inutile ; ce qui la suit est débloqué | sans raison ; une tâche tenue par une autre session |
 | `question_poser` | pose une décision au propriétaire, bloque les tâches concernées | |
@@ -43,7 +44,7 @@ Une tâche est **prête** quand son jalon a son go, que ses dépendances sont fa
 
 ## La preuve et la relecture, vérifiées
 
-`tache_terminer` vérifie d'abord ce qui ne coûte rien (tâche en cours, tenant, preuve, critères), puis lance la gate, puis le relecteur, puis écrit la fin sur une relecture fraîche du fichier.
+`tache_terminer` vérifie d'abord ce qui ne coûte rien (tâche en cours, tenant, preuve, critères), puis demande l'attestation s'il y en a une, lance la gate si elle ne couvre pas, puis le relecteur, puis écrit la fin sur une relecture fraîche du fichier.
 
 - **Un lot, une gate.** Plusieurs tâches finies ensemble passent dans un seul appel (`taches`) : la gate tourne ses zones en parallèle, donc une passe sur l'union de leurs chemins coûte à peu près la plus longue des passes seules. Chaque tâche garde sa preuve, ses critères et sa relecture. **Tout ou rien** : un refus, quel qu'il soit (une tâche pas finissable, la gate rouge, une relecture pas OK), n'en termine aucune ; les vérifications gratuites passent toutes avant la gate, et la fin s'écrit en un seul mouvement. Quand une gate est posée, une tâche sans `chemins` est refusée dans un lot : vide, `PILOTE_CHEMINS` veut dire « tout ce qui a changé depuis main », mais dans une union elle ne serait vérifiée que sur les chemins de ses voisines ; elle se termine seule.
 
@@ -62,7 +63,9 @@ La dernière ligne du panneau liste ce qui cloche dans le backlog : un cycle de 
 ## Limites connues
 
 - Le garde ne voit que les outils Edit et Write : une écriture par le shell (`sed`, `cat >`) n'est pas empêchée. Un statut ainsi changé est **détecté après coup** (signalé à la lecture), pas évité ; un changement par le shell des termes d'une tâche en cours, de `projet.verification` ou de `projet.relecteur` n'est ni empêché ni signalé.
-- La gate tourne dans le checkout principal : le travail d'un worktree qui n'y est pas encore n'est pas ce qu'elle vérifie. Elle est bornée à 10 min (la limite de `$.process.run`).
+- La gate tourne dans le checkout principal : le travail d'un worktree qui n'y est pas encore n'est pas ce qu'elle vérifie. Elle est bornée à 10 min (la limite de `$.process.run`). Pour ne pas attendre dans l'appel : lancer la gate avant, en arrière-plan, sur le commit propre, puis terminer ; avec `projet.attestation`, la clôture ne la relance pas.
+- Une attestation vaut ce que vaut la commande du projet : le mod croit son code de sortie, comme il croit celui de la gate. Un fichier d'attestation écrit à la main par le shell n'est ni empêché ni signalé.
+- Une session qui tourne encore la 0.4.0 réécrit `projet` sans `attestation` : poser cette clé seulement quand toutes les sessions ont rechargé la 0.5.0. Sans elle, la gate tourne comme avant.
 - L'attente du relecteur vit dans le module : un rechargement du mod pendant une relecture la perd, et `tache_terminer` refuse au bout de 20 min.
 - Une session qui tourne encore la 0.1.0 réécrit `projet` sans `verification` ni `relecteur` : poser ces clés seulement quand toutes les sessions ont rechargé la 0.2.0.
 - Le réveil ne voit pas une commande lancée en arrière-plan par le shell : une session qui attend un long build lancé ainsi peut être réveillée une fois pour rien, et le dira. Il vit dans le module : un rechargement remet son compteur à zéro.

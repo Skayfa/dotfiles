@@ -65,6 +65,10 @@ export type Projet = {
   // The project's local gate, run by tache_terminer in the main checkout with the task's paths in
   // PILOTE_CHEMINS (one per line). Words split on spaces, no shell: "make check".
   verification?: string
+  // A command that says whether a gate already green covers these same paths (same directory, same
+  // PILOTE_CHEMINS and PILOTE_TACHE): exit 0, and tache_terminer does not run the gate again; any other
+  // answer, and it runs it. Read only when verification is set.
+  attestation?: string
   // The agent type tache_terminer spawns to review a task that touches user data.
   relecteur?: string
 }

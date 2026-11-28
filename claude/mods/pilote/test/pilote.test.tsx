@@ -614,3 +614,143 @@ test('the session holding a stalled task is woken once; its reply does not re-ar
   await clock.advance(STALL_MS + 10_000)
   expect(woke().length).toBe(2)
 })
+
+// --- an attestation: a gate already green is not run again ---------------------------------------
+
+const ATTESTED = { verification: 'make check', attestation: 'tools/attested.sh' }
+const COVERED = 'zone contrat: make check green at 9111c80.\nattestation: make check green at 9111c80 for every needed zone; not rerun.\n'
+// The project's commands, by their first word: the attestation answers `att`, the gate `gate`.
+const commands = (runs: Run[], att: () => unknown, gate: () => unknown = () => out(0, 'make check: ok, 42 s total.\n')) => (r: Run) =>
+  r.argv[0] === 'tools/attested.sh' ? (runs.push(r), att()) : r.argv[0] === 'make' ? (runs.push(r), gate()) : undefined
+
+test('an attestation that covers the task skips the gate, and the proof says the gate was not rerun', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  const runs: Run[] = []
+  const { files } = world(on, { [FILE]: serialize(inProgress(ATTESTED)) }, [], { run: commands(runs, () => out(0, COVERED)) })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const done = await $.tool.call(FINISH)
+  expect(runs.map(r => r.argv.join(' '))).toEqual(['tools/attested.sh'])
+  expect(runs[0].init?.cwd).toBe('/p')
+  expect(runs[0].init?.env?.PILOTE_CHEMINS).toBe('contracts/schemas/v1/boite.schema.json')
+  expect(runs[0].init?.env?.PILOTE_TACHE).toBe('CON-01')
+  expect(String(done.result)).toContain('gate attestation (accepted by the mod, gate not rerun): tools/attested.sh · exit 0')
+  expect(String(done.result)).not.toContain('run by the mod')
+  const t = JSON.parse(files[FILE]).taches[0]
+  expect(t.statut).toBe('fait')
+  expect(t.preuve).toContain('tests verts')
+  expect(t.preuve).toContain('gate attestation (accepted by the mod, gate not rerun)')
+  expect(t.preuve).toContain('make check green at 9111c80 for every needed zone')
+  expect(t.preuve).not.toContain('run by the mod')
+})
+
+test('an attestation that does not cover runs the gate as before, and the result says why', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  const runs: Run[] = []
+  let code = 1
+  const fresh = serialize(inProgress(ATTESTED))
+  const { files } = world(on, { [FILE]: fresh }, [], {
+    run: commands(runs, () => out(code, 'attestation: not covered (at 9111c80: contrat (no attestation)).\n')),
+  })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  for (code of [1, 3, 2]) {
+    runs.length = 0
+    files[FILE] = fresh
+    const done = await $.tool.call(FINISH)
+    expect(runs.map(r => r.argv.join(' '))).toEqual(['tools/attested.sh', 'make check'])
+    expect(runs[1].init?.env).toEqual(runs[0].init?.env)
+    expect(String(done.result)).toContain(`no gate attestation (tools/attested.sh · exit ${code}`)
+    expect(String(done.result)).toContain('contrat (no attestation)')
+    expect(String(done.result)).toContain('gate (run by the mod): make check · exit 0')
+    const t = JSON.parse(files[FILE]).taches[0]
+    expect(t.statut).toBe('fait')
+    expect(t.preuve).toContain('make check: ok, 42 s total.')
+    expect(t.preuve).not.toContain('accepted by the mod')
+  }
+})
+
+test('an attestation command that times out or cannot start runs the gate: never a pass, never a refusal', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  const runs: Run[] = []
+  let why = ''
+  const fresh = serialize(inProgress(ATTESTED))
+  const { files } = world(on, { [FILE]: fresh }, [], { run: commands(runs, () => ({ deny: why })) })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  for (why of ['timed out after 60000 ms', 'spawn tools/attested.sh ENOENT']) {
+    runs.length = 0
+    files[FILE] = fresh
+    const done = await $.tool.call(FINISH)
+    expect(runs.map(r => r.argv[0])).toEqual(['tools/attested.sh', 'make'])
+    expect(String(done.result)).toContain('no gate attestation')
+    expect(String(done.result)).toContain('gate (run by the mod)')
+    expect(JSON.parse(files[FILE]).taches[0].statut).toBe('fait')
+  }
+})
+
+test('no attestation and a red gate: refused, the task stays in progress', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  const runs: Run[] = []
+  const { files } = world(on, { [FILE]: serialize(inProgress(ATTESTED)) }, [], {
+    run: commands(runs, () => out(1, 'attestation: not covered.\n'), () => out(1, 'make check: FAILED, 3 s total.\n')),
+  })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const done = await $.tool.call(FINISH)
+  expect(done.deny).toContain('the gate failed')
+  expect(runs.length).toBe(2)
+  expect(JSON.parse(files[FILE]).taches[0].statut).toBe('en_cours')
+})
+
+test('one attestation covers a batch: the union of its paths, its answer in each proof', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  const runs: Run[] = []
+  const { files } = world(on, { [FILE]: serialize(twoInProgress(ATTESTED)) }, [], { run: commands(runs, () => out(0, COVERED)) })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.tool.call(BATCH)
+  expect(runs.map(r => r.argv[0])).toEqual(['tools/attested.sh'])
+  expect(runs[0].init?.env?.PILOTE_CHEMINS).toBe(`contracts/schemas/v1/boite.schema.json\n${RAPPEL}`)
+  expect(runs[0].init?.env?.PILOTE_TACHE).toBe('CON-01 CON-03')
+  const [t1, , t3] = JSON.parse(files[FILE]).taches
+  expect([t1.statut, t3.statut]).toEqual(['fait', 'fait'])
+  for (const t of [t1, t3]) expect(t.preuve).toContain('make check green at 9111c80 for every needed zone')
+})
+
+test('without projet.verification an attestation command is never run', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  const runs: Run[] = []
+  world(on, { [FILE]: serialize(inProgress({ attestation: 'tools/attested.sh' })) }, [], { run: commands(runs, () => out(0, COVERED)) })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const done = await $.tool.call(FINISH)
+  expect(runs).toEqual([])
+  expect(String(done.result)).toContain('No projet.verification')
+  expect(String(done.result)).not.toContain('attestation')
+})
+
+test('an accepted attestation replaces the gate only: the reviewer still runs', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  const runs: Run[] = []
+  const spawns: { prompt: string; subagentType?: string; subagent_type?: string; description?: string }[] = []
+  spawner(on, spawns, () => undefined)
+  const project = commands(runs, () => out(0, COVERED))
+  const { files } = world(on, { [FILE]: serialize(inProgress({ ...ATTESTED, relecteur: 'reviewer-agent' })) }, [], {
+    run: r => project(r) ?? (r.argv[0] === 'git' && !r.argv.includes('--git-common-dir') ? out(0, '') : undefined),
+  })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const done = await finishWithReview($, clock, '- OK inverse tested\nverdict: OK')
+  expect(spawns.length).toBe(1)
+  expect(runs.map(r => r.argv[0])).toEqual(['tools/attested.sh'])
+  expect(String(done.result)).toContain('review: OK')
+  expect(JSON.parse(files[FILE]).taches[0].statut).toBe('fait')
+})
+
+test('projet.attestation survives a rewrite of the file and is frozen, even from unset, once a gate is set', () => {
+  const p = inProgress(ATTESTED)
+  expect(parse(serialize(p)).data?.projet.attestation).toBe('tools/attested.sh')
+  expect(frozenEdits(p, { ...p, projet: { ...p.projet, attestation: 'true' } })).toEqual(['projet.attestation'])
+  const { attestation: _, ...without } = p.projet
+  expect(frozenEdits(p, { ...p, projet: without })).toEqual(['projet.attestation'])
+  // The one-edit bypass: a gate is set, no attestation yet, an edit adds a command that always says yes.
+  const gated = inProgress({ verification: 'make check' })
+  expect(frozenEdits(gated, { ...gated, projet: { ...gated.projet, attestation: 'true' } })).toEqual(['projet.attestation'])
+  // No gate, nothing to skip: the key is as free as verification itself.
+  const free = inProgress()
+  expect(frozenEdits(free, { ...free, projet: { ...free.projet, attestation: 'tools/attested.sh' } })).toEqual([])
+})
