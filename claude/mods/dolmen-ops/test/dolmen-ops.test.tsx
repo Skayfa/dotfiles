@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, test, type TestBody } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import { HOME, NOW, ROOT, START, TYPED, page, ran, world } from './world.ts'
 
@@ -274,3 +274,50 @@ test('an agent at work is never told', async ($, on) => {
   expect(told(working.prompts)).toHaveLength(0)
 })
 
+// A merged lot's worktree as `/menage` reads it: clean, its HEAD in main or not, its head, and the MRs GitLab merged
+// from its branch, with the commits HEAD is an ancestor of.
+const SQUASHED = 'ET-4436-parcours'
+function lotGit(o: { inMain?: boolean; head: string; merged: string[]; ancestorOf?: string[] }) {
+  return (argv: string[]) => {
+    if (argv.includes('status')) return { stdout: `## ${SQUASHED}...origin/${SQUASHED}` }
+    if (argv.includes('--git-common-dir')) return { stdout: `${ROOT}/.git` }
+    const i = argv.indexOf('--is-ancestor')
+    if (i >= 0) return { exitCode: argv[i + 2] === 'origin/main' ? (o.inMain ? 0 : 1) : (o.ancestorOf ?? []).includes(argv[i + 2]!) ? 0 : 1 }
+    if (argv.includes('--abbrev-ref')) return { stdout: SQUASHED }
+    if (argv.includes('rev-parse')) return { stdout: o.head }
+    if (argv[0] === 'glab') return { stdout: JSON.stringify(o.merged.map(sha => ({ sha }))) }
+    return {}
+  }
+}
+
+async function menage($: TestBody, on: On, git: Parameters<typeof lotGit>[0]) {
+  const { calls } = world(on, { dirs: { [HOME]: [SQUASHED] }, answer: lotGit(git) })
+  await $.session.start(START)
+  const out = await $.command.run({ command: 'menage', args: '', ...TYPED })
+  return { text: out.text ?? '', calls }
+}
+
+test('/menage sees a lot merged with its commits, without asking GitLab', async ($, on) => {
+  const { text, calls } = await menage($, on, { inMain: true, head: 'abc', merged: [] })
+  expect(text).toContain(`mergé, propre : ${SQUASHED}`)
+  expect(calls.some(c => c.argv[0] === 'glab' && c.argv.some(a => a.includes('state=merged')))).toBe(false)
+})
+
+test('/menage sees a squash-merged lot: GitLab merged an MR from its branch at its head', async ($, on) => {
+  const { text, calls } = await menage($, on, { head: 'abc', merged: ['abc'] })
+  expect(text).toContain(`mergé, propre : ${SQUASHED}`)
+  expect(calls.some(c => c.argv[0] === 'glab' && c.argv.some(a => a.includes(`state=merged&source_branch=${SQUASHED}`)))).toBe(true)
+})
+
+test('/menage sees a lot behind the head of its merged MR', async ($, on) => {
+  const { text } = await menage($, on, { head: 'old', merged: ['abc'], ancestorOf: ['abc'] })
+  expect(text).toContain(`mergé, propre : ${SQUASHED}`)
+})
+
+test('/menage keeps a lot with commits after its merged MR, or with no merged MR', async ($, on) => {
+  expect((await menage($, on, { head: 'new', merged: ['abc'] })).text).toBe('Rien à nettoyer.')
+})
+
+test('/menage keeps a lot with no MR merged from its branch', async ($, on) => {
+  expect((await menage($, on, { head: 'abc', merged: [] })).text).toBe('Rien à nettoyer.')
+})

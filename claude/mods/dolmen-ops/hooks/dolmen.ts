@@ -61,8 +61,20 @@ export async function gitStatus($: EngineInterface, dir: string): Promise<Status
   return r.ok ? parseStatus(r.out) : undefined
 }
 
+// Whether the lot's work is in main: its commits are (a merge), or GitLab merged an MR from its branch and the
+// lot has nothing after that MR's head (a squash leaves none of the lot's commits in main, only their content).
 export async function inMain($: EngineInterface, dir: string): Promise<boolean> {
-  return (await sh($, ['git', '-C', dir, 'merge-base', '--is-ancestor', 'HEAD', 'origin/main'])).ok
+  if ((await sh($, ['git', '-C', dir, 'merge-base', '--is-ancestor', 'HEAD', 'origin/main'])).ok) return true
+  const branch = (await sh($, ['git', '-C', dir, 'rev-parse', '--abbrev-ref', 'HEAD'])).out
+  const head = (await sh($, ['git', '-C', dir, 'rev-parse', 'HEAD'])).out
+  if (!branch || branch === 'HEAD' || !head) return false
+  const r = await sh($, ['glab', 'api', `projects/${PROJECT}/merge_requests?state=merged&source_branch=${encodeURIComponent(branch)}&per_page=20`])
+  const merged = (r.ok && json<{ sha?: string }[]>(r.out)) || []
+  for (const mr of merged) {
+    if (!mr.sha) continue
+    if (mr.sha === head || (await sh($, ['git', '-C', dir, 'merge-base', '--is-ancestor', 'HEAD', mr.sha])).ok) return true
+  }
+  return false
 }
 
 // The ticket worktrees: every folder of the worktrees home whose branch names an ET id.
