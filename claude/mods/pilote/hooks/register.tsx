@@ -127,16 +127,18 @@ function answerOf($: EngineInterface, agentId: string, signal: AbortSignal): Pro
 const gateEnv = (ts: Tache[]) => ({ PILOTE_CHEMINS: [...new Set(ts.flatMap(t => t.chemins ?? []))].join('\n'), PILOTE_TACHE: ts.map(t => t.id).join(' ') })
 
 // Asks projet.attestation, in the main checkout and with the gate's own environment, whether a gate already
-// green covers these tasks. Exit 0 is the only yes; any other exit, a timeout or a command that cannot
-// start is a no, with its reason: the gate then runs. It can skip the gate, never refuse and never pass.
-async function runAttestation($: EngineInterface, cmd: string, ts: Tache[]): Promise<{ run: GateRun } | { miss: string }> {
+// green covers these tasks. Exit 0 is the only yes. Any other exit is a no with its reason: the closing is
+// refused at once, so Claude runs the gate itself (the project's way, under its own lock) and calls again,
+// instead of the mod running a full gate that outlasts GATE_TIMEOUT_MS. A timeout or a command that cannot
+// start says nothing: the gate then runs, as without an attestation. It never passes a task by itself.
+async function runAttestation($: EngineInterface, cmd: string, ts: Tache[]): Promise<{ run: GateRun } | { uncovered: string } | { miss: string }> {
   const argv = gateArgv(cmd)
   const at = await $.clock.now()
   try {
     const res = await $.process.run(argv, { cwd: root || cwd, env: gateEnv(ts), timeoutMs: ATTESTATION_TIMEOUT_MS })
     const run: GateRun = { argv, exitCode: res.exitCode, ms: (await $.clock.now()) - at, stdout: res.stdout, stderr: res.stderr, at }
     if (run.exitCode === 0) return { run }
-    return { miss: [`${cmd} · exit ${run.exitCode}`, tail(res.stdout, 3, 600), tail(res.stderr, 2, 300)].filter(Boolean).join('\n') }
+    return { uncovered: [`${cmd} · exit ${run.exitCode}`, tail(res.stdout, 3, 600), tail(res.stderr, 2, 300)].filter(Boolean).join('\n') }
   } catch (err) {
     return { miss: `${cmd} could not answer: ${String(err).slice(0, 300)}` }
   }
@@ -234,6 +236,7 @@ async function terminer($: EngineInterface, e: Record<string, unknown>, signal: 
     if (data.projet.attestation) {
       const a = await runAttestation($, data.projet.attestation, tasks)
       if ('run' in a) [run, how] = [a.run, 'attestation']
+      else if ('uncovered' in a) return none([`Refused: no green gate covers ${tasks.map(t => t.id).join(', ')} yet (${a.uncovered}). Run the gate for what it names, then call tache_terminer again.`])
       else said.push(`no gate attestation (${a.miss}): the gate was run.`)
     }
     if (!run) {

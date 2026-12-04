@@ -643,7 +643,7 @@ test('an attestation that covers the task skips the gate, and the proof says the
   expect(t.preuve).not.toContain('run by the mod')
 })
 
-test('an attestation that does not cover runs the gate as before, and the result says why', async ($, on) => {
+test('an attestation that does not cover refuses at once, runs no gate, and says what to run', async ($, on) => {
   mock.clock(on, { now: NOW })
   const runs: Run[] = []
   let code = 1
@@ -656,15 +656,11 @@ test('an attestation that does not cover runs the gate as before, and the result
     runs.length = 0
     files[FILE] = fresh
     const done = await $.tool.call(FINISH)
-    expect(runs.map(r => r.argv.join(' '))).toEqual(['tools/attested.sh', 'make check'])
-    expect(runs[1].init?.env).toEqual(runs[0].init?.env)
-    expect(String(done.result)).toContain(`no gate attestation (tools/attested.sh · exit ${code}`)
-    expect(String(done.result)).toContain('contrat (no attestation)')
-    expect(String(done.result)).toContain('gate (run by the mod): make check · exit 0')
-    const t = JSON.parse(files[FILE]).taches[0]
-    expect(t.statut).toBe('fait')
-    expect(t.preuve).toContain('make check: ok, 42 s total.')
-    expect(t.preuve).not.toContain('accepted by the mod')
+    expect(runs.map(r => r.argv.join(' '))).toEqual(['tools/attested.sh'])
+    expect(String(done.deny)).toContain('no green gate covers')
+    expect(String(done.deny)).toContain(`tools/attested.sh · exit ${code}`)
+    expect(String(done.deny)).toContain('contrat (no attestation)')
+    expect(JSON.parse(files[FILE]).taches[0].statut).toBe('en_cours')
   }
 })
 
@@ -684,19 +680,6 @@ test('an attestation command that times out or cannot start runs the gate: never
     expect(String(done.result)).toContain('gate (run by the mod)')
     expect(JSON.parse(files[FILE]).taches[0].statut).toBe('fait')
   }
-})
-
-test('no attestation and a red gate: refused, the task stays in progress', async ($, on) => {
-  mock.clock(on, { now: NOW })
-  const runs: Run[] = []
-  const { files } = world(on, { [FILE]: serialize(inProgress(ATTESTED)) }, [], {
-    run: commands(runs, () => out(1, 'attestation: not covered.\n'), () => out(1, 'make check: FAILED, 3 s total.\n')),
-  })
-  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
-  const done = await $.tool.call(FINISH)
-  expect(done.deny).toContain('the gate failed')
-  expect(runs.length).toBe(2)
-  expect(JSON.parse(files[FILE]).taches[0].statut).toBe('en_cours')
 })
 
 test('one attestation covers a batch: the union of its paths, its answer in each proof', async ($, on) => {
