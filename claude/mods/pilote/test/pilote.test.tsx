@@ -664,6 +664,19 @@ test('an attestation that does not cover refuses at once, runs no gate, and says
   }
 })
 
+test('an attestation with no zone to judge runs the gate instead of refusing', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  const runs: Run[] = []
+  const { files } = world(on, { [FILE]: serialize(inProgress(ATTESTED)) }, [], {
+    run: commands(runs, () => out(1, 'zones needed: none.\nattestation: no needed zone has a check plugin, nothing to attest: the gate itself says so.\n')),
+  })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const done = await $.tool.call(FINISH)
+  expect(runs.map(r => r.argv[0])).toEqual(['tools/attested.sh', 'make'])
+  expect(String(done.result)).toContain('no zone needs a gate plugin')
+  expect(JSON.parse(files[FILE]).taches[0].statut).toBe('fait')
+})
+
 test('an attestation command that times out or cannot start runs the gate: never a pass, never a refusal', async ($, on) => {
   mock.clock(on, { now: NOW })
   const runs: Run[] = []

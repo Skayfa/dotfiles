@@ -138,6 +138,8 @@ async function runAttestation($: EngineInterface, cmd: string, ts: Tache[]): Pro
     const res = await $.process.run(argv, { cwd: root || cwd, env: gateEnv(ts), timeoutMs: ATTESTATION_TIMEOUT_MS })
     const run: GateRun = { argv, exitCode: res.exitCode, ms: (await $.clock.now()) - at, stdout: res.stdout, stderr: res.stderr, at }
     if (run.exitCode === 0) return { run }
+    // Paths no gate plugin judges (docs alone): there is nothing to attest, and the gate runs in seconds.
+    if (/^zones needed: none\.$/m.test(res.stdout)) return { miss: `${cmd} · exit ${run.exitCode}: no zone needs a gate plugin` }
     return { uncovered: [`${cmd} · exit ${run.exitCode}`, tail(res.stdout, 3, 600), tail(res.stderr, 2, 300)].filter(Boolean).join('\n') }
   } catch (err) {
     return { miss: `${cmd} could not answer: ${String(err).slice(0, 300)}` }
