@@ -4,6 +4,8 @@ import type { Entree, Jalon, Note, Pilotage, Question, Statut, Tache } from '../
 
 export const FILE = 'pilotage/pilotage.json'
 export const WIP_MAX = 2
+// A stacked lot: one session builds a task on top of the unfinished ones it holds, one theme, at most this many.
+export const STACK_MAX = 3
 export const IDLE_DAYS = 1
 export const STALL_MS = 15 * 60_000
 
@@ -234,6 +236,22 @@ export function waits(p: Pilotage, t: Tache): string[] {
   return why
 }
 
+// A stacked start (Q-219 in kaolin): a task whose only waits are dependencies this same session holds in
+// progress, in the same scope, the whole stack (the task and its unfinished ancestors) at most STACK_MAX.
+// Returns the stack's held tasks, or why it is not one.
+export function stackOf(p: Pilotage, t: Tache, holder: string): { held: Tache[] } | { why: string } {
+  const j = p.jalons.find(x => x.id === t.jalon)
+  if (openQuestions(p, t).length || !j?.go) return { why: 'question ou go' }
+  const up = [...(ancestors(p).get(t.id) ?? [])].map(id => task(p, id)).filter((x): x is Tache => !!x && !isDone(x))
+  if (!up.length) return { why: 'rien à empiler' }
+  const foreign = up.filter(x => x.statut !== 'en_cours' || (x.tenue_par ?? '') !== holder)
+  if (foreign.length) return { why: `${foreign.map(x => x.id).join(', ')} ${foreign.length > 1 ? 'ne sont pas tenues' : 'n’est pas tenue'} en cours par cette session` }
+  const other = up.filter(x => x.scope !== t.scope)
+  if (other.length) return { why: `${other.map(x => x.id).join(', ')} hors du thème ${t.scope}` }
+  if (up.length + 1 > STACK_MAX) return { why: `le lot ferait ${up.length + 1} tâches, le maximum est ${STACK_MAX}` }
+  return { held: up }
+}
+
 // The status as the rules see it: work in progress and finished work as written, the rest derived.
 export function statut(p: Pilotage, t: Tache): Statut {
   if (t.statut === 'en_cours' || DONE.includes(t.statut)) return t.statut
@@ -283,16 +301,21 @@ export function start(p: Pilotage, id: string, now: number, holder = '', takeOve
     const file = normalize(log(put(p, { ...t, tenue_par: holder, depuis: day(now) }), now, `${id} reprise par une autre session`, { tache: id, statut: 'en_cours' }), now)
     return { file, said: `${id} reprise. ${card(t)}` }
   }
-  if (s !== 'pret') return { refus: `${id} n’est pas prête (${s}) : elle attend ${waits(p, t).join(', ') || 'rien de connu'}.` }
+  const stack = s === 'pret' ? null : stackOf(p, t, holder)
+  if (s !== 'pret' && (!stack || 'why' in stack))
+    return { refus: `${id} n’est pas prête (${s}) : elle attend ${waits(p, t).join(', ') || 'rien de connu'}.${stack && 'why' in stack && stack.why !== 'question ou go' && stack.why !== 'rien à empiler' ? ` Pas de lot empilé : ${stack.why}.` : ''}` }
+  const below = new Set(stack && 'held' in stack ? stack.held.map(x => x.id) : [])
   const wip = p.taches.filter(x => x.statut === 'en_cours')
   const mine = wip.filter(x => (x.tenue_par ?? '') === holder)
   const max = p.projet.wip_max ?? WIP_MAX
   if (mine.length >= max) return { refus: `Cette session tient déjà ${mine.length} tâche(s) (${mine.map(x => x.id).join(', ')}), le maximum est ${max} : termine ou suspends-en une d’abord.` }
-  const crossed = wip.map(x => ({ x, shared: sharedPaths(p, t, x) })).find(c => c.shared.length)
+  // The tasks it stacks on are ordered before it: sharing their paths is the point.
+  const crossed = wip.filter(x => !below.has(x.id)).map(x => ({ x, shared: sharedPaths(p, t, x) })).find(c => c.shared.length)
   if (crossed) return { refus: `${id} écrirait ${crossed.shared[0]}, que ${crossed.x.id} (en cours) écrit aussi : attends sa fin ou ordonne les deux tâches.` }
-  const file = normalize(log(put(p, { ...t, statut: 'en_cours', debut: day(now), depuis: day(now), tenue_par: holder }), now, `${id} démarrée`, { tache: id, statut: 'en_cours' }), now)
+  const file = normalize(log(put(p, { ...t, statut: 'en_cours', debut: day(now), depuis: day(now), tenue_par: holder }), now, below.size ? `${id} démarrée, empilée sur ${[...below].join(', ')}` : `${id} démarrée`, { tache: id, statut: 'en_cours' }), now)
+  const lot = below.size ? ` Lot empilé sur ${[...below].join(', ')} : un commit et ses tests par tâche, dans l’ordre ; elle se termine après elles ou dans le même tache_terminer.` : ''
   const care = t.risque_donnees ? ` Elle touche aux données : présente le plan et l’invariant (${t.invariant || 'à écrire'}), puis attends la validation avant de coder.` : ''
-  return { file, said: `${id} en cours. ${card(t)}${care}` }
+  return { file, said: `${id} en cours.${lot} ${card(t)}${care}` }
 }
 
 export function note(p: Pilotage, id: string, n: Omit<Note, 'date'>, now: number, holder = ''): Move {
@@ -310,11 +333,13 @@ export function note(p: Pilotage, id: string, n: Omit<Note, 'date'>, now: number
 export type Review = { verdict: string; texte: string }
 
 // The refusals that need nothing run: checked before the gate and the review, which take minutes.
-export function finishable(p: Pilotage, id: string, preuve: string, covered: number[], holder = ''): { task: Tache } | { refus: string } {
+export function finishable(p: Pilotage, id: string, preuve: string, covered: number[], holder = '', withIt: ReadonlySet<string> = new Set()): { task: Tache } | { refus: string } {
   const t = task(p, id)
   if (!t) return { refus: `Tâche inconnue : ${id}.` }
   if (t.statut !== 'en_cours') return { refus: `${id} n’est pas en cours (${statut(p, t)}) : démarre-la d’abord.` }
   if (t.tenue_par && holder && t.tenue_par !== holder) return { refus: `${id} est tenue par une autre session.` }
+  const under = t.depend_de.filter(d => !isDone(task(p, d)) && !withIt.has(d))
+  if (under.length) return { refus: `${id} est empilée sur ${under.join(', ')}, pas encore faite${under.length > 1 ? 's' : ''} : termine-les avant, ou dans le même appel.` }
   if (!preuve.trim()) return { refus: 'Pas de preuve, pas de fin : donne les commandes lancées et leur résultat.' }
   const missing = t.criteres.map((_, i) => i + 1).filter(n => !covered.includes(n))
   if (missing.length) return { refus: `Critères non couverts : ${missing.map(n => `${n}. ${t.criteres[n - 1]}`).join(' ; ')}.` }
@@ -360,9 +385,18 @@ export function endingsOf(input: Record<string, unknown>): { ends: Ending[] } | 
 export const named = (batch: boolean, id: string, s: string): string => (batch ? `${id} : ${s}` : s)
 export const noneFinished = (batch: boolean, refusals: string[]): string => (batch ? `${refusals.join('\n')}\nAucune tâche terminée.` : refusals.join('\n'))
 
+// A batch in dependency order: a stacked task after the ones it is built on.
+export function inOrder<E extends { id: string }>(p: Pilotage, ends: E[]): E[] {
+  const up = ancestors(p)
+  const ids = new Set(ends.map(x => x.id))
+  const depth = (id: string) => [...(up.get(id) ?? [])].filter(a => ids.has(a)).length
+  return [...ends].sort((a, b) => depth(a.id) - depth(b.id))
+}
+
 // Several tasks finished in one move: all of them, or none (the first refusal).
 export function finishAll(p: Pilotage, ends: Ending[], now: number, holder = ''): Move {
   const batch = ends.length > 1
+  ends = inOrder(p, ends)
   let file = p
   const said: string[] = []
   for (const x of ends) {
@@ -380,6 +414,8 @@ export function suspend(p: Pilotage, id: string, raison: string, now: number, ho
   if (t.statut !== 'en_cours') return { refus: `${id} n’est pas en cours.` }
   if (t.tenue_par && holder && t.tenue_par !== holder) return { refus: `${id} est tenue par une autre session.` }
   if (!raison.trim()) return { refus: 'Dis pourquoi elle est suspendue.' }
+  const above = p.taches.filter(x => x.statut === 'en_cours' && ancestors(p).get(x.id)?.has(id))
+  if (above.length) return { refus: `${above.map(x => x.id).join(', ')} ${above.length > 1 ? 'sont empilées' : 'est empilée'} sur ${id} : suspends-${above.length > 1 ? 'les' : 'la'} d’abord.` }
   const file = normalize(log(put(p, { ...t, statut: 'backlog', tenue_par: undefined, notes: [t.notes, `Suspendue le ${day(now)} : ${raison}`].filter(Boolean).join('\n') }), now, `${id} suspendue : ${raison}`, { tache: id, statut: 'backlog' }), now)
   return { file, said: `${id} suspendue.` }
 }

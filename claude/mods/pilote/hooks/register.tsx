@@ -24,6 +24,7 @@ const METHOD = [
   '## Pilotage (mod pilote)',
   `Ce projet est suivi dans \`${FILE}\`, pas dans GitHub. Le code garde les portes, toi tu décides, le propriétaire donne les go.`,
   '- Avant de coder une tâche : `mcp__pilote__tache_demarrer`. Il refuse une tâche qui n’est pas prête (dépendance, question ouverte, jalon sans go, trop de tâches en cours).',
+  '- Lot empilé : `tache_demarrer` accepte aussi une tâche dont les seules dépendances non finies sont en cours dans cette session, du même scope, le lot faisant au plus 3 tâches. Un commit et ses tests ciblés par tâche, dans l’ordre ; une relecture par commit pour une tâche qui touche aux données ; puis un seul `tache_terminer` (`taches`) pour le lot, une seule gate.',
   '- Après chaque étape : `tache_note` (fait / reste / suivant), pour qu’une autre session reprenne sans toi.',
   '- Pas de CI : la preuve se fait en local (commandes du projet). Pour finir : `tache_terminer` avec la preuve et le numéro de chaque critère couvert ; plusieurs tâches finies ensemble passent dans un seul appel (`taches`), pour une seule gate. Le mod lance lui-même la gate du projet sur les chemins des tâches et refuse si elle échoue ; si le projet a une commande d’attestation (`projet.attestation`) et qu’elle dit qu’une gate déjà verte couvre ces chemins, il l’accepte au lieu de relancer ; pour une tâche qui touche aux données, il lance lui-même le sous-agent de relecture et refuse sans verdict OK. Pas de preuve, pas de fin.',
   '- Une décision qui revient au propriétaire : `question_poser`. Sa réponse : `question_trancher`, avec ses mots. Ne tranche jamais à sa place.',
@@ -223,7 +224,7 @@ async function terminer($: EngineInterface, e: Record<string, unknown>, signal: 
   const tasks: Tache[] = []
   const refused: string[] = []
   for (const x of ends) {
-    const can = finishable(data, x.id, x.preuve, x.covered, session)
+    const can = finishable(data, x.id, x.preuve, x.covered, session, new Set(ends.map(e => e.id)))
     if ('refus' in can) refused.push(named(batch, x.id, can.refus))
     // A batch's gate covers the union of its paths: a task with none would be checked on its neighbours' only.
     else if (batch && data.projet.verification && !can.task.chemins?.length) refused.push(named(batch, x.id, 'pas de chemins : la gate d’un lot ne la vérifierait pas, termine-la seule.'))
@@ -508,7 +509,7 @@ async function registerTools($: EngineInterface): Promise<void> {
   const tools = [
     {
       name: 'tache_demarrer',
-      description: `Passe une tâche de ${FILE} en cours et rend sa fiche (résultat, critères, dépendances). Refuse si elle n’est pas prête (dépendance non faite, question ouverte, jalon sans go), si cette session tient déjà le maximum de tâches, ou si une tâche en cours écrit les mêmes chemins. Une tâche tenue par une autre session ne se reprend qu’avec reprendre: true, quand cette session est arrêtée. À appeler avant de coder.`,
+      description: `Passe une tâche de ${FILE} en cours et rend sa fiche (résultat, critères, dépendances). Refuse si elle n’est pas prête (dépendance non faite, question ouverte, jalon sans go), sauf un lot empilé : ses seules dépendances non finies sont en cours dans cette session, du même scope, au plus 3 tâches en tout ; si cette session tient déjà le maximum de tâches, ou si une tâche en cours écrit les mêmes chemins. Une tâche tenue par une autre session ne se reprend qu’avec reprendre: true, quand cette session est arrêtée. À appeler avant de coder.`,
       inputSchema: { type: 'object', properties: { id, reprendre: { type: 'boolean', description: 'Reprendre une tâche en cours tenue par une session arrêtée' } }, required: ['id'] },
     },
     {

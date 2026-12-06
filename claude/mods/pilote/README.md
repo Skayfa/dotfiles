@@ -24,14 +24,20 @@ Une tâche est **prête** quand son jalon a son go, que ses dépendances sont fa
 
 | Outil (modèle) | Ce qu'il fait | Refuse |
 |---|---|---|
-| `tache_demarrer` | passe en cours, rend la fiche ; rappelle plan + invariant si la tâche touche aux données | une tâche pas prête ; plus de `wip_max` tâches en cours (2 par défaut) |
+| `tache_demarrer` | passe en cours, rend la fiche ; rappelle plan + invariant si la tâche touche aux données ; accepte un **lot empilé** (ci-dessous) | une tâche pas prête hors lot empilé ; plus de `wip_max` tâches en cours (2 par défaut) |
 | `tache_note` | fait / reste / suivant, pour la reprise | une note incomplète |
 | `tache_terminer` | une tâche (`id`, `preuve`, `criteres_couverts`…) ou plusieurs (`taches`, une liste de ces mêmes champs). Lance **lui-même** la gate (`projet.verification`), une seule fois, dans le checkout principal, sauf si `projet.attestation` répond qu'une gate déjà verte couvre ces chemins : l'union des `chemins` des tâches dans `PILOTE_CHEMINS` (un par ligne), leurs ids dans `PILOTE_TACHE` (séparés par des espaces) ; sa sortie (commande, code, durée, fin) s'ajoute à la preuve de chaque tâche. Pour une tâche qui touche aux données, lance **lui-même** le relecteur (`projet.relecteur`) sur le diff de la tâche et lit son verdict. Puis fait, toutes ensemble ; dit ce qui devient prêt | sans preuve ; un critère non couvert ; dans un lot, une tâche donnée deux fois, ou sans `chemins` quand une gate est posée ; une attestation qui ne couvre pas ; la gate qui échoue, dépasse 10 min ou ne se lance pas (`make` absent) ; un relecteur qui ne démarre pas, ne répond pas en 20 min, ou dont la dernière ligne n'est pas `verdict: OK` (ou qui marque un point `A_CORRIGER` / `BLOQUANT`) |
-| `tache_suspendre` | remet au backlog avec la raison | |
+| `tache_suspendre` | remet au backlog avec la raison | une tâche sur laquelle une tâche en cours est empilée |
 | `tache_abandonner` | abandonne une tâche qu’une décision rend inutile ; ce qui la suit est débloqué | sans raison ; une tâche tenue par une autre session |
 | `question_poser` | pose une décision au propriétaire, bloque les tâches concernées | |
 | `question_trancher` | enregistre la décision avec les mots du propriétaire | sans ses mots |
 | `pilotage_etat` | le résumé | |
+
+### Lot empilé (0.6.0)
+
+Une session peut démarrer une tâche dont les **seules** dépendances non finies sont des tâches qu'elle tient en cours, du **même scope**, le lot (la tâche et ses ancêtres non finis) faisant **au plus 3** tâches (`STACK_MAX`). Le reste de la porte tient : go du jalon, aucune question ouverte, `wip_max`. Elle peut écrire les chemins des tâches sur lesquelles elle s'empile (elles sont ordonnées avant elle), pas ceux d'une autre tâche en cours.
+
+Méthode : un commit et ses tests ciblés par tâche, dans l'ordre ; une relecture par commit pour une tâche qui touche aux données ; puis un seul `tache_terminer` avec `taches`, une seule gate. `tache_terminer` refuse une tâche empilée tant qu'une de ses dépendances n'est ni faite ni dans le même appel ; dans un lot, il les termine dans l'ordre des dépendances.
 
 ## Plusieurs sessions en parallèle
 

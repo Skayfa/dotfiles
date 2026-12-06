@@ -1,7 +1,7 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Pilotage } from '../types'
-import { FILE, REVIEW_TIMEOUT_MS, STALL_MS, cutErrors, endingsOf, stalled, drift, drop, finish, frozenEdits, go, parse, parseVerdict, serialize, start, statut, statusMoves } from '../hooks/rules.ts'
+import { FILE, REVIEW_TIMEOUT_MS, STALL_MS, cutErrors, endingsOf, stalled, drift, drop, finish, finishAll, finishable, frozenEdits, go, parse, parseVerdict, serialize, start, statut, statusMoves, suspend } from '../hooks/rules.ts'
 
 const NOW = Date.parse('2026-11-21T10:00:00Z')
 
@@ -99,6 +99,58 @@ test('two sessions: paths in progress are locked, a held task is not touched, a 
   p = ok(start(p, 'CON-01', NOW, 'B', true)).file
   expect(p.taches[0].tenue_par).toBe('B')
   expect(ok(finish(p, 'CON-01', 'ok', [1, 2], NOW, { verdict: 'OK', texte: '' }, 'B')).file.taches[0].tenue_par).toBeUndefined()
+})
+
+// A chain CON-01 → CON-02 → CON-04 → CON-05 in one scope, plus CON-06 in another scope after CON-01.
+const chain = (): Pilotage => {
+  const p = ok(go(base(), 'M1', NOW)).file
+  const t = (id: string, after: string, scope = 'contrat') => ({ ...p.taches[1], id, scope, depend_de: [after], chemins: ['contracts/schemas/v1/'] })
+  return {
+    ...p,
+    projet: { ...p.projet, wip_max: 5 },
+    scopes: [...p.scopes, { id: 'domaine', titre: 'Domaine', verdict: 'v', garder: [], couper: [], repousser: [] }],
+    questions: [],
+    taches: [...p.taches.map(x => ({ ...x, bloque_par: [], chemins: x.id === 'CON-03' ? [] : ['contracts/schemas/v1/'] })), t('CON-04', 'CON-02'), t('CON-05', 'CON-04'), { ...t('CON-06', 'CON-01', 'domaine'), chemins: ['domain/'] }],
+  }
+}
+const refus = (m: unknown) => (m as { refus: string }).refus
+
+test('a stacked lot: a task starts on unfinished ones the same session holds, same scope, at most 3', () => {
+  let p = chain()
+  expect(refus(start(p, 'CON-02', NOW, 'A'))).toContain('n’est pas prête')
+  p = ok(start(p, 'CON-01', NOW, 'A')).file
+  expect(refus(start(p, 'CON-02', NOW, 'B'))).toContain('pas tenue en cours par cette session')
+  expect(refus(start(p, 'CON-06', NOW, 'A'))).toContain('CON-01 hors du thème domaine')
+  const s = ok(start(p, 'CON-02', NOW, 'A'))
+  expect(s.said).toContain('Lot empilé sur CON-01')
+  p = ok(start(s.file, 'CON-04', NOW, 'A')).file
+  expect(refus(start(p, 'CON-05', NOW, 'A'))).toContain('4 tâches, le maximum est 3')
+  expect(p.journal.at(-1)?.statut).toBe('en_cours')
+  expect(cutErrors(p)).toEqual([])
+})
+
+test('a stacked lot still keeps the other locks: question, go, wip, a foreign path in progress', () => {
+  const c = chain()
+  c.taches[1].chemins = ['contracts/schemas/v1/', 'apple/x/']
+  let p = ok(start(c, 'CON-01', NOW, 'A')).file
+  const q = { ...p, questions: [{ id: 'Q-02', question: 'q', enjeu: 'e', options: [], bloque: ['CON-02'], statut: 'ouverte' as const, decision: '', date: '' }] }
+  expect(refus(start(q, 'CON-02', NOW, 'A'))).toContain('Q-02')
+  expect(refus(start({ ...p, projet: { ...p.projet, wip_max: 1 } }, 'CON-02', NOW, 'A'))).toContain('maximum')
+  const other = { ...p, taches: [...p.taches, { ...p.taches[2], id: 'CON-09', bloque_par: [], depend_de: [], statut: 'pret' as const, chemins: ['apple/x/y.swift'] }] }
+  p = ok(start(other, 'CON-09', NOW, 'B')).file
+  expect(refus(start(p, 'CON-02', NOW, 'A'))).toContain('CON-09 (en cours)')
+})
+
+test('a stacked task finishes after the ones below it, or with them in one call, in dependency order', () => {
+  let p = ok(start(chain(), 'CON-01', NOW, 'A')).file
+  p = ok(start(p, 'CON-02', NOW, 'A')).file
+  expect(refus(finish(p, 'CON-02', 'ok', [1], NOW, undefined, 'A'))).toContain('empilée sur CON-01')
+  expect('task' in finishable(p, 'CON-02', 'ok', [1], 'A', new Set(['CON-01', 'CON-02']))).toBe(true)
+  expect(refus(suspend(p, 'CON-01', 'priorité', NOW, 'A'))).toContain('CON-02 est empilée sur CON-01')
+  const review = { verdict: 'OK', texte: '' }
+  const f = ok(finishAll(p, [{ id: 'CON-02', preuve: 'ok', covered: [1], review }, { id: 'CON-01', preuve: 'ok', covered: [1, 2], review }], NOW, 'A'))
+  expect(f.file.taches.filter(t => ['CON-01', 'CON-02'].includes(t.id)).map(t => t.statut)).toEqual(['fait', 'fait'])
+  expect(f.file.journal.filter(j => j.statut === 'fait').map(j => j.tache)).toEqual(['CON-01', 'CON-02'])
 })
 
 test('a dropped task no longer holds what follows it', () => {
