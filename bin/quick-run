@@ -19,6 +19,8 @@ if [ "${1:-}" = --pin ]; then
   exit
 fi
 pane=${1:-}
+# display-popup does not expand formats in its command: ask tmux for the pane under the popup instead.
+[[ $pane =~ ^%[0-9]+$ ]] || pane=$(tmux display -p '#{pane_id}' 2>/dev/null)
 cwd=$PWD
 
 tasks() {
@@ -56,7 +58,8 @@ esac
 
 # The command keeps its pane open when it ends, so its output can be read; any key closes it.
 # -A: stays visible above a zoomed pane (otherwise it would open hidden behind it).
-err=$(tmux new-pane -A ${pane:+-t "$pane"} -c "$cwd" -x 45% -y 40% -X 54% -Y 58% -e "QR_CMD=$cmd" \
+# No -t: from the popup, tmux's current window is the one under it (a pane target is refused there).
+err=$(tmux new-pane -A -c "$cwd" -x 45% -y 40% -X 54% -Y 58% -e "QR_CMD=$cmd" \
   zsh -ic 'printf "\e[38;2;127;187;179m❯ %s\e[0m\n" "$QR_CMD"; eval "$QR_CMD"; s=$?
            [ $s = 0 ] && c="167;192;128" || c="230;126;128"
            printf "\n\e[38;2;%sm── fini (code %s) · une touche pour fermer\e[0m" "$c" "$s"; read -sk1' 2>&1) || tmux display "quick-run : $err"

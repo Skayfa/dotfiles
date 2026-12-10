@@ -8,6 +8,8 @@ PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 mode=
 if [ "${1:-}" = --list ]; then mode=$2; shift 2; fi
 pane=${1:-}
+# display-popup does not expand formats in its command: ask tmux for the pane under the popup instead.
+[[ $pane =~ ^%[0-9]+$ ]] || pane=$(tmux display -p '#{pane_id}' 2>/dev/null)
 cwd=$PWD
 self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 
