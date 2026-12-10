@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # open-file — pick a file and open it: default app, Finder, Zed, or copy its path.
 # Candidates: paths shown in the pane (what Claude just cited, newest first), then the files under its folder.
-# ^G switches to the whole home folder (heavy or generated folders left out) and back.
+# ^G switches to the whole home folder, hidden files included (generated folders and keys left out), and back.
 # Usage (tmux popup): open-file <pane_id>   — run from the pane's current path.
 #        open-file --list here|all <pane_id>   — the candidates only (what ^G reloads).
 PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
@@ -31,11 +31,18 @@ cited() {
 
 files() { fd --type f --hidden --exclude .git --max-results 20000 . "$cwd" 2>/dev/null; }
 
-# Everywhere: no hidden files, gitignored files skipped, caches, media and VMs left out (~50k files, under a second).
+# Everywhere: hidden files too, minus what is generated or heavy (caches, toolchains, Claude's transcripts and worktrees,
+# media, VMs) and keys (~60k files, under a second). Gitignored files are skipped.
 everywhere() {
-  fd --type f --exclude .git --exclude Library --exclude node_modules --exclude .Trash \
-    --exclude Pictures --exclude Movies --exclude Music --exclude OrbStack --exclude VMs --exclude go/pkg \
-    --max-results 200000 . "$HOME" 2>/dev/null
+  local x args=()
+  for x in .git node_modules Library .Trash Pictures Movies Music OrbStack VMs go/pkg \
+           '**/.claude/jobs' '**/.claude/worktrees' '**/.claude/projects' '**/.claude/file-history' '**/.claude/plugins' \
+           '**/.claude/shell-snapshots' '**/.claude/todos' '**/.claude/debug' '**/.task' '**/.in_use' \
+           .rustup .cargo .local/share .dotnet .nuget .gem .cocoapods .cache .docker .jdeploy .npm .pnpm-store .bun \
+           .gradle .m2 .vscode/extensions .cursor/extensions .zed .colima .lima .ssh .gnupg; do
+    args+=(--exclude "$x")
+  done
+  fd --type f --hidden "${args[@]}" --max-results 200000 . "$HOME" 2>/dev/null
 }
 
 # Show paths under the pane's folder relative to it, others with ~.
@@ -54,7 +61,7 @@ pick=$( { cited; files; } | pretty | fzf --delimiter='\t' --with-nth=2 --no-sort
   --color='header:#dbbc7f:bold' \
   --border-label=' Entrée ouvrir · ^F Finder · ^E Zed · ^Y copier · ^G partout · Échap fermer ' --border-label-pos=bottom \
   --expect=ctrl-f,ctrl-e,ctrl-y \
-  --preview='if [ -d {1} ]; then ls -1p {1}; else file -b {1}; echo; head -c 20000 {1} | head -80; fi' \
+  --preview='case {1} in */.env*|*.pem|*.key|*/id_*) echo "aperçu masqué (secret)" ;; *) if [ -d {1} ]; then ls -1p {1}; else file -b {1}; echo; head -c 20000 {1} | head -80; fi ;; esac' \
   --preview-window='right,50%,wrap,<110(down,40%,wrap)')
 [ -n "$pick" ] || exit 0
 key=$(sed -n 1p <<<"$pick")

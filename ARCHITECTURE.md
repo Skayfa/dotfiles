@@ -51,7 +51,7 @@ flowchart TD
 | ------------------------------ | ------------------------------------ | --------------------------------------------------------------- |
 | `Cmd+B`                        | Alacritty → tmux                     | envoie `Ctrl-b` (0x02) = **préfixe tmux**                       |
 | `Shift+Entrée`                 | Alacritty                            | saut de ligne (saisie multi-ligne Claude Code)                  |
-| `préfixe f` | tmux popup → `bin/open-file` | choisir un fichier (chemins cités à l'écran, même coupés sur deux lignes, puis le dossier ; `^G` cherche dans tout le home) : Entrée app par défaut · `^F` Finder · `^E` Zed · `^Y` copier |
+| `préfixe f` | tmux popup → `bin/open-file` | choisir un fichier (chemins cités à l'écran, même coupés sur deux lignes, puis le dossier ; `^G` cherche dans tout le home, fichiers cachés compris, sans caches ni clés) : Entrée app par défaut · `^F` Finder · `^E` Zed · `^Y` copier |
 | `Cmd+Shift+clic` sur un chemin | Alacritty `[hints]` → `bin/zed-open` | ouvre le fichier dans **Zed** (résout `~`, le cwd du pane tmux) |
 | `Cmd+Shift+clic` sur une URL   | Alacritty `[hints]`                  | ouvre dans le navigateur                                        |
 | `Ctrl+Alt+T`                   | Hammerspoon                          | **dropdown** Alacritty (pleine hauteur, marges latérales)       |
