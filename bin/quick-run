@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # quick-run — pick or type a command, run it in a floating pane at the bottom right of the window.
 # Candidates: the project's tasks (Taskfile, package.json, Makefile, justfile), then the zsh history, newest first.
-# Enter runs the selected line; with no match, runs what was typed. ^E edits the selected line before running it.
+# Enter runs the highlighted line only if it starts with what was typed; otherwise it runs exactly what was typed.
+# ^E edits the highlighted line before running it.
 # Usage (tmux popup): quick-run <pane_id>   — run from the pane's current path.
 #        quick-run --pin <pane_id>   — float the pane at the bottom right, or put a floating one back (prefix p).
 PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
@@ -10,6 +11,7 @@ if [ "${1:-}" = --pin ]; then
   if [ "$(tmux display -p -t "$p" '#{pane_floating_flag}')" = 1 ]; then
     tmux join-pane -s "$p" -t "$p"
   elif [ "$(tmux display -p -t "$p" '#{window_panes}')" -gt 1 ]; then
+    [ "$(tmux display -p -t "$p" '#{window_zoomed_flag}')" = 1 ] && tmux resize-pane -Z -t "$p"
     tmux break-pane -W -s "$p" -x 45% -y 40% && tmux move-pane -t "$p" -P bottom-right
   else
     tmux display "Seul pane de la fenêtre : rien à épingler"
@@ -38,19 +40,23 @@ recent() {
     | awk 'length($0) > 3 && $1 !~ /^(ls|cd|clear|exit|z|l|ll)$/ && !seen[$0]++' | head -400
 }
 
-out=$( { tasks; recent; } | awk '!seen[$0]++' | fzf --reverse --no-sort --print-query \
+out=$( { tasks; recent; } | awk '!seen[$0]++' | fzf --reverse --no-sort --exact --print-query \
   --prompt='commande> ' \
-  --header='Entrée lancer (ce qui est tapé si rien ne correspond)   ^E modifier la ligne' --header-first \
+  --header='Entrée lance la ligne surlignée si elle commence par ce que tu tapes, sinon ce que tu as tapé   ^E modifier la ligne' --header-first \
   --color='header:#dbbc7f:bold' \
   --border-label=' Entrée lancer · ^E modifier · Échap fermer ' --border-label-pos=bottom \
   --bind='ctrl-e:transform-query(echo {})' )
 query=$(sed -n 1p <<<"$out")
 pick=$(sed -n 2p <<<"$out")
-cmd=${pick:-$query}
+case "$pick" in
+  "$query"*) cmd=${pick:-$query} ;;
+  *)         cmd=$query ;;
+esac
 [ -n "${cmd// }" ] || exit 0
 
 # The command keeps its pane open when it ends, so its output can be read; any key closes it.
-tmux new-pane ${pane:+-t "$pane"} -c "$cwd" -x 45% -y 40% -X 54% -Y 58% -e "QR_CMD=$cmd" \
+# -A: stays visible above a zoomed pane (otherwise it would open hidden behind it).
+err=$(tmux new-pane -A ${pane:+-t "$pane"} -c "$cwd" -x 45% -y 40% -X 54% -Y 58% -e "QR_CMD=$cmd" \
   zsh -ic 'printf "\e[38;2;127;187;179m❯ %s\e[0m\n" "$QR_CMD"; eval "$QR_CMD"; s=$?
            [ $s = 0 ] && c="167;192;128" || c="230;126;128"
-           printf "\n\e[38;2;%sm── fini (code %s) · une touche pour fermer\e[0m" "$c" "$s"; read -sk1'
+           printf "\n\e[38;2;%sm── fini (code %s) · une touche pour fermer\e[0m" "$c" "$s"; read -sk1' 2>&1) || tmux display "quick-run : $err"
