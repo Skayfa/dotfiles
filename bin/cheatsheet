@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""cheatsheet — show a key cheatsheet in colour, in two columns when the terminal is wide enough.
+
+Usage: cheatsheet <file> [title]   (tmux: prefix ?). File format: see the header of tmux/cheatsheet.txt.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import unicodedata
+
+GREEN, YELLOW, GREY, BOLD, RESET = "\033[38;2;167;192;128m", "\033[38;2;219;188;127m", "\033[38;2;133;146;137m", "\033[1m", "\033[0m"
+GAP = 6
+
+
+def width(s):
+    w, prev = 0, ""
+    for ch in s:
+        if ch == "\ufe0f":  # emoji presentation: the previous character is drawn 2 wide
+            w += 1 if prev and unicodedata.east_asian_width(prev) not in "WF" else 0
+        elif not unicodedata.combining(ch):
+            w += 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+        prev = ch
+    return w
+
+
+def pad(s, n):
+    return s + " " * max(0, n - width(s))
+
+
+def parse(lines):
+    """-> list of columns; each column is a list of ('title', text) | ('row', key, text) | ('blank',)."""
+    cols, cur = [], []
+    for raw in lines:
+        line = raw.rstrip("\n")
+        if line.startswith("##"):
+            cur.append(("title", line.lstrip("#").strip()))
+        elif line.startswith("#"):
+            continue
+        elif line.strip() == "%%":
+            cols.append(cur)
+            cur = []
+        elif not line.strip():
+            cur.append(("blank",))
+        else:
+            key, _, text = line.partition("\t")
+            cur.append(("row", key.strip(), text.strip()))
+    cols.append(cur)
+    return cols
+
+
+def render(col):
+    keyw = max((width(e[1]) for e in col if e[0] == "row"), default=0) + 3
+    out = []
+    for e in col:
+        if e[0] == "title":
+            out.append((f"{GREEN}{BOLD}{e[1]}{RESET}", width(e[1])))
+        elif e[0] == "blank":
+            out.append(("", 0))
+        else:
+            key, text = e[1], e[2]
+            if "(" in text:
+                i = text.index("(")
+                shown = f"{text[:i]}{GREY}{text[i:]}{RESET}"
+            else:
+                shown = text
+            out.append((f"  {YELLOW}{BOLD}{pad(key, keyw)}{RESET}{shown}", 2 + keyw + width(text)))
+    return out
+
+
+def main():
+    path = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/.config/tmux/cheatsheet.txt")
+    title = sys.argv[2] if len(sys.argv) > 2 else "préfixe = ⌘b ou Ctrl-b, puis la touche"
+    with open(path, encoding="utf-8") as f:
+        cols = [render(c) for c in parse(f)]
+    term = shutil.get_terminal_size((100, 40)).columns
+    widths = [max((w for _, w in c), default=0) for c in cols]
+    lines = [f"  {GREY}{title}{RESET}", ""]
+    if len(cols) > 1 and sum(widths) + GAP * (len(cols) - 1) + 2 <= term:
+        for i in range(max(len(c) for c in cols)):
+            row = ""
+            for j, c in enumerate(cols):
+                s, w = c[i] if i < len(c) else ("", 0)
+                row += s + (" " * (widths[j] - w + GAP) if j < len(cols) - 1 else "")
+            lines.append("  " + row)
+    else:
+        for c in cols:
+            lines += ["  " + s for s, _ in c] + [""]
+    text = "\n".join(lines) + "\n"
+    if sys.stdout.isatty():
+        env = dict(os.environ, LESSUTFCHARDEF="E000-F8FF:p")  # Nerd Font glyphs (private use area) are printable
+        subprocess.run(["less", "-R", "-X", "-P", " q fermer · / chercher ", "--mouse"], input=text.encode(), env=env)
+    else:
+        sys.stdout.write(text)
+
+
+main()

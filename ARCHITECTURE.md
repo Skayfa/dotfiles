@@ -59,7 +59,9 @@ flowchart TD
 | préfixe `h` / `hd`             | tmux popup / zsh                     | **hunk** — review du changeset (Claude y annote inline)         |
 | `git hdiff` / `git hshow`      | git (alias `~/.config/git/config`)   | diff / commit via **hunk** (le pager par défaut reste intact)   |
 | préfixe `D`                    | tmux popup                           | **lazysql** (bases de données)                                  |
-| préfixe `?`                    | tmux popup                           | aide-mémoire `tmux/cheatsheet.txt`                              |
+| préfixe `?`                    | tmux popup → `bin/cheatsheet`        | aide-mémoire `tmux/cheatsheet.txt`, en couleur, sur deux colonnes |
+| préfixe `Espace`               | tmux popup → `bin/quick-run`         | lancer une commande (tâches du projet, historique zsh, ou tapée) dans un **pane flottant** en bas à droite, qui reste ouvert sur le résultat |
+| préfixe `p`                    | tmux → `bin/quick-run --pin`         | épingler le pane en flottant (tmux 3.8), ou le remettre dans le découpage |
 | préfixe `e`                    | tmux → `zed`                         | ouvre le projet du pane dans **Zed**                            |
 | préfixe `S` / `Tab`            | tmux popup / tmux 3.8                | changer de session / chercher fenêtre ou session                |
 | préfixe `a`                    | tmux → `claude-tmux-wait next`       | aller au **Claude qui t'attend le plus** : rouges, puis jaunes |
@@ -218,7 +220,7 @@ dotfiles/
 ├── hunk/                 # config.toml (diff viewer de review + annotations agent)
 ├── git/                  # config (alias hdiff/hshow ; l'identité reste dans ~/.gitconfig)
 ├── nvim/                 # config NvChad 2.5 complète (lua/…)
-├── bin/                  # claude-tmux-wait · dotfiles-doctor · zed-open · open-file · hunk-log · ccw
+├── bin/                  # claude-tmux-wait · dotfiles-doctor · zed-open · open-file · quick-run · cheatsheet · hunk-log · ccw
 └── claude/               # CLAUDE.md · GLOBAL.md · settings.json · skills/ · mods/
 ```
 

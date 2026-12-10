@@ -1,82 +1,59 @@
+# Aide-mémoire tmux. Rendu en couleur et en deux colonnes par bin/cheatsheet (préfixe ?).
+# Format : "## TITRE" ouvre un bloc, "touche<TAB>ce que ça fait", "<TAB>suite" continue la ligne du dessus,
+# "%%" passe à la colonne de droite. Les lignes en "#" sont ignorées.
+## CLAUDE
+a	aller au Claude qui t'attend, le plus urgent d'abord
+A	tableau de tous les Claude, en direct (Entrée : y aller)
+N	historique des notifications (Entrée : y aller)
 
-   TMUX — AIDE-MÉMOIRE        (préfixe = ⌘b ou Ctrl-b)
-   ════════════════════════════════════════════════════
+## OUVRIR · LANCER
+f	ouvrir un fichier : chemins cités à l'écran, puis le dossier
+	Entrée app · ^F Finder · ^E Zed · ^Y copier · ^G tout le home
+Espace	lancer une commande : tâches du projet, historique
+	elle tourne dans un pane flottant, en bas à droite
+p	épingler le pane en flottant, ou le remettre en place
+e	Zed sur le projet
+g · G	lazygit (popup · fenêtre)
+h	hunk : relire le diff non commité
+b	hunk : relire un commit de l'historique
+D	lazysql : bases de données
 
-   ▸ LIRE LA BARRE DU BAS
-       bloc session ORANGE  le préfixe est armé : tmux attend ta touche
-       ●  sur un onglet     un Claude de cette fenêtre t'attend :
-                              ● rouge  décision, permission, question, figé, en boucle
-                              ● jaune  il a fini, à relire   (rien pour une simple info)
-       « pro ● » à droite   un Claude t'attend dans une AUTRE session (même couleurs)
-        main  à droite    branche git du pane actif
-         sur un onglet     un pane est zoomé (préfixe z pour revenir)
-       titre en haut        quand la fenêtre est découpée : n° · dossier · commande
+## PANES
+v · s	couper en colonnes · en lignes
+z	zoom / dézoom
+x	fermer le pane
+H J K L	agrandir dans une direction (répétable)
+^h ^j ^k ^l	échanger avec le voisin
+^o	faire tourner les panes
+[	défiler et copier (q pour sortir)
+%%
+## FENÊTRES · SESSIONS
+c	nouvelle fenêtre
+, · &	renommer · fermer la fenêtre
+S	changer de session
+Tab	chercher une fenêtre ou une session
+( · )	session précédente · suivante
+d	se détacher (tmux a pour revenir)
+^s · ^r	sauvegarder · restaurer les sessions
+	(sauvegarde auto toutes les 15 min)
+r · ?	recharger la config · cet aide-mémoire
 
-   ▸ CLAUDE
-       préfixe  a           aller au prochain Claude qui t'attend (toutes sessions) :
-                            les rouges d'abord, puis les jaunes, directement sur son pane
-       préfixe  A           tableau de tous les Claude : bloqué / à toi / travaille / figé,
-                            contexte, effort, avancement 3/7, ce qu'il fait
-                            (en direct, Entrée = y aller)
-       préfixe  N           historique des notifications Claude (Entrée = y aller)
-       bannière macOS       triée par l'IA, seulement si tu n'es pas dans Alacritty :
-                              🔴 décision (avec son) · 🟡 à relire · ⚪ info (pas de bannière)
-                              🔐 permission : la commande + son risque (✓ ⚠ ⛔)
-                              ⚠️ un Claude qui tourne en rond depuis 10 min
-                            clic = y aller
-       bouton Autoriser     sur une permission Bash courte : valide sans y aller
-                            (refusé si l'écran ne montre plus cette commande exacte)
+## SANS PRÉFIXE
+⌥ ← → ↑ ↓	aller au pane voisin (au bord : saute un mot)
+⌘ ← →	début / fin de ligne
+⇧ ← →	fenêtre précédente / suivante
+clic	choisir un pane ou un onglet
 
-   ▸ PANES  (les cadres dans une fenêtre)
-       ⌥ ← / → / ↑ / ↓      aller au pane gauche/droite/haut/bas   ← SANS préfixe
-                            (pas de pane de ce côté : ⌥←/→ saute un mot)
-       ⌘ ← / →              début / fin de ligne (zsh, Claude)
-       préfixe  v           split en COLONNES (côte à côte  | )
-       préfixe  s           split en LIGNES  (l'un sous l'autre - )
-       préfixe  z           ZOOM plein écran le pane / dézoom
-       préfixe  x           fermer le pane
-       préfixe  H/J/K/L      redimensionner (garde le préfixe, répétable)
-       préfixe  Ctrl+h/j/k/l échanger le pane avec son voisin (direction)
-       préfixe  Ctrl+o       faire tourner tous les panes
+## LIRE LA BARRE DU BAS
+orange	la session est orange : le préfixe attend ta touche
+● rouge	un Claude attend une décision
+● jaune	un Claude a fini, à relire
+pro ●	pareil, dans une autre session (à droite)
+ main	branche git du pane actif
+	un pane de cet onglet est zoomé
 
-   ▸ FENÊTRES  (les onglets, en bas)
-       Shift ← / →          fenêtre précédente / suivante          ← SANS préfixe
-       préfixe  c           nouvelle fenêtre
-       préfixe  ,           renommer la fenêtre
-       préfixe  &           fermer la fenêtre
-       préfixe  w           vue arborescente fenêtres + sessions
-
-   ▸ SESSIONS  (tmux continue de tourner même fermé)
-       préfixe  S           CHANGER DE SESSION (liste, tape, Entrée)
-       préfixe  Tab         chercher une fenêtre ou une session (tape, Entrée)
-       préfixe  ( / )       session précédente / suivante
-       préfixe  d           se détacher (revient au shell)
-       tmux a               se rattacher    (dans le shell)
-       tmux new -A -s nom   ouvrir la session "nom" (la crée si absente)
-                            ⚠ `tmux new nom` lance nom comme COMMANDE, pas un nom
-       préfixe  Ctrl+s      sauvegarder les sessions maintenant
-       préfixe  Ctrl+r      restaurer les sessions sauvegardées
-                            (auto : sauvegarde /15 min, restauration au reboot)
-
-   ▸ OUTILS / DIVERS
-       préfixe  g / G       lazygit  (popup / fenêtre)
-       préfixe  h           hunk — review du diff courant, NON commité (popup)
-       préfixe  b           hunk — choisir un commit dans l'historique et le
-                            relire (Échap sort, quitter hunk revient à la liste)
-       préfixe  e           Zed — ouvre le projet courant (l'IDE : lire, naviguer)
-                            ⌘P fichier · ⌘⇧F chercher · ⌘clic définition
-       préfixe  f           OUVRIR UN FICHIER : d'abord les chemins cités à l'écran
-                            (ceux de Claude, même coupés sur deux lignes), puis le dossier
-                            Entrée ouvrir · ^F Finder · ^E Zed · ^Y copier le chemin
-                            ^G cherche dans tout le home (fichiers cachés compris), ^G encore : retour
-       préfixe  D           lazysql — bases de données (popup)
-       préfixe  [           mode défilement/copie   (q pour sortir)
-       préfixe  r           recharger cette config
-       préfixe  ?           afficher cet aide-mémoire
-
-   ────────────────────────────────────────────────────
-   POUR APPRENDRE  (une couche à la fois) :
-     Jour 1 → ⌥hjkl (panes) + préfixe v/s (split) + préfixe z (zoom)
-     Jour 2 → Shift←/→ (fenêtres) + préfixe c (nouvelle)
-     Jour 3 → préfixe d / tmux a (sessions) + préfixe [ (copie)
-   La souris marche aussi : clic sur un pane / un onglet.   (q = fermer)
+## BANNIÈRES macOS (hors Alacritty)
+🔴 🟡	décision (avec son) · à relire ; clic : y aller
+🔐	permission : la commande et son risque
+	bouton Autoriser : valide sans y aller
+⚠️	un Claude tourne en rond depuis 10 min

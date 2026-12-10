@@ -129,9 +129,11 @@ link_file "$DOTFILES/bin/ccw"      "$HOME/.local/bin/ccw"
 link_file "$DOTFILES/bin/zed-open" "$HOME/.local/bin/zed-open"
 link_file "$DOTFILES/bin/hunk-log" "$HOME/.local/bin/hunk-log"
 link_file "$DOTFILES/bin/open-file" "$HOME/.local/bin/open-file"
+link_file "$DOTFILES/bin/quick-run" "$HOME/.local/bin/quick-run"
+link_file "$DOTFILES/bin/cheatsheet" "$HOME/.local/bin/cheatsheet"
 link_file "$DOTFILES/bin/claude-tmux-wait" "$HOME/.local/bin/claude-tmux-wait"
 link_file "$DOTFILES/bin/dotfiles-doctor" "$HOME/.local/bin/dotfiles-doctor"
-chmod +x "$DOTFILES/bin/ccw" "$DOTFILES/bin/zed-open" "$DOTFILES/bin/hunk-log" "$DOTFILES/bin/open-file" "$DOTFILES/bin/claude-tmux-wait" "$DOTFILES/bin/dotfiles-doctor"
+chmod +x "$DOTFILES/bin/ccw" "$DOTFILES/bin/zed-open" "$DOTFILES/bin/hunk-log" "$DOTFILES/bin/open-file" "$DOTFILES/bin/quick-run" "$DOTFILES/bin/cheatsheet" "$DOTFILES/bin/claude-tmux-wait" "$DOTFILES/bin/dotfiles-doctor"
 
 # tmux : TPM + plugins (resurrect/continuum) déclarés dans tmux.conf
 say "Installation des plugins tmux (TPM)"
